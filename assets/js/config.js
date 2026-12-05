@@ -16,7 +16,8 @@ window.PP_DEFAULTS = {
     name: "Pepper Point",
     tagline: "Fresh-grilled burgers, rice meals & espresso.",
     est: "2021",
-    address: "Zaballero St., Gulang-Gulang, Lucena City",
+    address: "98 Azucena St. cor. Jasmin, Zaballero, Lucena City",
+    maps: "https://maps.app.goo.gl/mVwB48LYW9nQcxUt6",
     hours: "Open everyday · 4PM – 12AM",
     openHour: 16,      // 24h clock — 16 = 4PM
     closeHour: 24,     // 24 = midnight
@@ -29,8 +30,8 @@ window.PP_DEFAULTS = {
 
   settings: {
     currency: "₱",
-    // ⚠ APPROXIMATE store pin (Lucena City). Set the exact spot in Dashboard → Settings → Delivery.
-    store: { lat: 13.9414, lng: 121.6234 },
+    // Store pin from Google Maps: https://maps.app.goo.gl/mVwB48LYW9nQcxUt6
+    store: { lat: 13.945722, lng: 121.611837 },
     // Delivery fee = baseFee + perKm × (km beyond includedKm, rounded up). km = straight line × roadFactor.
     delivery: { baseFee: 30, includedKm: 1, perKm: 10, maxKm: 8, roadFactor: 1.3 },
     gcashNumber: "09XX XXX XXXX",// shown to customers who pick GCash

@@ -25,7 +25,7 @@
     $("#msgLink").href = b.facebook;
     $("#year").textContent = new Date().getFullYear();
     $("#visitInfo").innerHTML = `
-      <dt>Where</dt><dd>${esc(b.address)}</dd>
+      <dt>Where</dt><dd>${esc(b.address)}${b.maps ? ` · <a href="${esc(b.maps)}" target="_blank" rel="noopener">Get directions ↗</a>` : ""}</dd>
       <dt>Hours</dt><dd>${esc(b.hours)}</dd>
       <dt>Call / text</dt><dd><a href="tel:${esc(b.phone.replace(/\s/g, ""))}">${esc(b.phone)}</a></dd>
       <dt>Instagram</dt><dd><a href="${esc(b.instagram)}" target="_blank" rel="noopener">${esc(b.instagramHandle)}</a></dd>
