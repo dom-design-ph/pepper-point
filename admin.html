@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pepper Point · Admin</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="assets/img/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="assets/css/styles.css">
+  <link rel="stylesheet" href="assets/css/admin.css">
+</head>
+<body class="admin">
+
+<!-- PIN lock -->
+<div class="lock" id="lock">
+  <form class="panel lock-card" id="lockForm">
+    <img src="assets/img/logo.png" alt="Pepper Point" width="84" height="84" style="border-radius:50%;margin:0 auto 10px">
+    <h2 style="font-size:26px;text-align:center">Staff dashboard</h2>
+    <p class="muted small" style="text-align:center;margin:6px 0 16px">Sign in with your staff account</p>
+    <div class="field"><label for="email">Username</label><input class="input" id="email" type="text" autocapitalize="none" autocomplete="username" placeholder="e.g. owner" required></div>
+    <div class="field"><label for="pw">Password</label><input class="input" id="pw" type="password" autocomplete="current-password" required></div>
+    <p class="small" id="pinErr" style="color:var(--red);text-align:center;min-height:20px;margin:4px 0"></p>
+    <button class="btn btn-orange btn-block" id="signInBtn">Sign in</button>
+    <p class="muted small" style="text-align:center;margin:12px 0 0">Riders: use <a href="rider.html">the rider page</a>.</p>
+  </form>
+</div>
+
+<div class="admin-shell hidden" id="app">
+  <aside class="side">
+    <a class="brand" href="index.html" title="Open the shop"><img src="assets/img/logo.png" alt=""><b>Pepper Point</b></a>
+    <nav class="side-nav" id="sideNav">
+      <button data-tab="dash" class="active"><span>◎</span>Overview</button>
+      <button data-tab="orders"><span>☰</span>Orders <em id="newBadge" class="hidden">0</em></button>
+      <button data-tab="delivery"><span>⌖</span>Deliveries <em id="delBadge" class="hidden">0</em></button>
+      <button data-tab="stock"><span>▦</span>Inventory <em id="lowBadge" class="hidden warn">0</em></button>
+      <button data-tab="payout"><span>₱</span>Payouts</button>
+      <button data-tab="menu"><span>✎</span>Menu &amp; prices</button>
+      <button data-tab="settings"><span>⚙</span>Settings</button>
+    </nav>
+    <div class="side-foot">
+      <span class="pill" id="liveDot"><span class="dot"></span>Live</span>
+      <button class="btn btn-ghost btn-sm" id="soundBtn" title="Play a sound on new orders">🔔 Sound on</button>
+      <a class="btn btn-ghost btn-sm" href="index.html" target="_blank">View shop ↗</a>
+      <button class="btn btn-ghost btn-sm" id="logout">Sign out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- OVERVIEW -->
+    <section data-view="dash">
+      <div class="view-head"><div><h1>Overview</h1><p class="muted" id="today"></p></div>
+        <div class="seg seg-inline" id="dashRange">
+          <label><input type="radio" name="dr" value="today" checked><span>Today</span></label>
+          <label><input type="radio" name="dr" value="week"><span>7 days</span></label>
+          <label><input type="radio" name="dr" value="month"><span>30 days</span></label>
+        </div></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="two">
+        <div class="panel"><div class="panel-head"><h3>Sales by hour</h3><span class="muted small">completed orders</span></div><div class="bars" id="hourBars"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Best sellers</h3></div><div id="topItems"></div></div>
+      </div>
+      <div class="two">
+        <div class="panel"><div class="panel-head"><h3>Needs attention</h3><button class="link" data-goto="stock">Inventory →</button></div><div id="alerts"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Live activity</h3><span class="muted small">stock moves</span></div><div id="feed" class="feed"></div></div>
+      </div>
+    </section>
+
+    <!-- ORDERS -->
+    <section data-view="orders" class="hidden">
+      <div class="view-head"><div><h1>Orders</h1><p class="muted">New orders appear here instantly. Move them along as you cook.</p></div>
+        <button class="btn btn-orange btn-sm" id="manualOrder">+ Walk-in order</button></div>
+      <div class="tabs" id="orderFilter">
+        <button data-f="active" class="active">Active</button><button data-f="completed">Completed</button>
+        <button data-f="cancelled">Cancelled</button><button data-f="all">All</button>
+      </div>
+      <div class="board" id="board"></div>
+      <div id="orderList"></div>
+    </section>
+
+    <!-- DELIVERIES -->
+    <section data-view="delivery" class="hidden">
+      <div class="view-head"><div><h1>Deliveries</h1><p class="muted">Customer pins, riders and live rider locations. Assign a rider and send them the details.</p></div></div>
+      <div class="panel" style="padding:0;overflow:hidden"><div id="dMap" class="map" style="height:420px;border:0;border-radius:0"></div></div>
+      <div id="dList"></div>
+    </section>
+
+    <!-- INVENTORY -->
+    <section data-view="stock" class="hidden">
+      <div class="view-head"><div><h1>Inventory</h1><p class="muted">Stock goes down automatically with every order and comes back if an order is cancelled.</p></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="stockSearch" placeholder="Search ingredient…" style="width:200px">
+        <button class="btn btn-ghost btn-sm" id="addIng">+ Ingredient</button></div></div>
+      <div class="panel table-wrap"><table class="tbl" id="stockTable"></table></div>
+      <div class="two">
+        <div class="panel"><div class="panel-head"><h3>What can we still make?</h3><span class="muted small">portions left from current stock</span></div><div id="portions"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Stock movements</h3><span class="muted small">latest 60</span></div><div id="moves" class="feed"></div></div>
+      </div>
+    </section>
+
+    <!-- PAYOUTS -->
+    <section data-view="payout" class="hidden">
+      <div class="view-head"><div><h1>Suggested payout</h1><p class="muted">Based on completed orders. Ingredient cost is set aside first so you can always restock.</p></div>
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+          <div class="field" style="margin:0"><label class="small">From</label><input class="input" type="date" id="pFrom"></div>
+          <div class="field" style="margin:0"><label class="small">To</label><input class="input" type="date" id="pTo"></div>
+          <div class="seg seg-inline" id="pQuick"><label><input type="radio" name="pq" value="today"><span>Today</span></label><label><input type="radio" name="pq" value="week" checked><span>This week</span></label><label><input type="radio" name="pq" value="month"><span>This month</span></label></div>
+        </div></div>
+      <div class="kpis" id="pKpis"></div>
+      <div class="two">
+        <div class="panel"><div class="panel-head"><h3>Where the money goes</h3><button class="link" data-goto="settings">Edit split →</button></div><div id="waterfall"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Suggested split</h3></div><div id="split"></div></div>
+      </div>
+      <div class="panel"><div class="panel-head"><h3>Payout log</h3><span class="muted small">record what you actually paid out</span></div>
+        <form class="inline-form" id="payForm">
+          <select class="input" id="payTo"></select>
+          <input class="input" id="payAmt" type="number" min="0" step="1" placeholder="Amount">
+          <input class="input" id="payNote" placeholder="Note (optional)">
+          <button class="btn btn-sm">Record payout</button>
+        </form>
+        <div id="payLog"></div>
+      </div>
+    </section>
+
+    <!-- MENU -->
+    <section data-view="menu" class="hidden">
+      <div class="view-head"><div><h1>Menu &amp; prices</h1><p class="muted">Changes show on the shop right away. Click a row to edit name, price, photo or recipe.</p></div>
+        <button class="btn btn-orange btn-sm" id="addItem">+ Menu item</button></div>
+      <div class="panel table-wrap"><table class="tbl" id="menuTable"></table></div>
+      <div class="panel table-wrap"><div class="panel-head"><h3>Add-ons</h3></div><table class="tbl" id="addonTable"></table></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section data-view="settings" class="hidden">
+      <div class="view-head"><div><h1>Settings</h1><p class="muted">Business details, payout split and backups.</p></div></div>
+      <div class="two">
+        <form class="panel" id="bizForm"><div class="panel-head"><h3>Business</h3></div><div id="bizFields"></div><button class="btn btn-sm">Save business details</button></form>
+        <form class="panel" id="setForm"><div class="panel-head"><h3>Orders &amp; payments</h3></div><div id="setFields"></div><button class="btn btn-sm">Save settings</button></form>
+      </div>
+      <div class="two">
+        <form class="panel" id="delForm"><div class="panel-head"><h3>Delivery fee &amp; store pin</h3></div>
+          <div id="delFields"></div>
+          <div class="field"><label>Store location <span class="muted">(drag the logo pin to the exact spot of the truck)</span></label><div id="storeMap" class="map"></div></div>
+          <button class="btn btn-sm">Save delivery settings</button></form>
+        <form class="panel" id="riderForm"><div class="panel-head"><h3>Riders</h3><button type="button" class="link" id="addRider">+ Add rider</button></div>
+          <p class="muted small" style="margin-top:0">Each rider needs a sign-in account: Supabase → Authentication → Users → Add user, email <b>username@pepperpoint.local</b> (e.g. rider1@pepperpoint.local). Put the same username here.</p>
+          <div id="riderFields"></div><button class="btn btn-sm">Save riders</button></form>
+      </div>
+      <div class="two">
+        <form class="panel" id="splitForm"><div class="panel-head"><h3>Payout split</h3><span class="muted small" id="splitSum"></span></div><div id="splitFields"></div>
+          <div class="panel-head" style="margin-top:14px"><h3 style="font-size:17px">Staff (shares the staff pool)</h3><button type="button" class="link" id="addStaff">+ Add staff</button></div>
+          <div id="staffFields"></div><button class="btn btn-sm">Save split</button></form>
+        <div class="panel"><div class="panel-head"><h3>Backup &amp; reset</h3></div>
+          <p class="muted small" style="margin-top:0">Data lives in your Supabase database. Download a backup now and then and keep it in D:\Non-IEN\Pepper Point.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-sm" id="exportBtn">Download backup</button>
+            <label class="btn btn-ghost btn-sm">Restore menu from backup<input type="file" id="importFile" accept="application/json" hidden></label>
+            <button class="btn btn-ghost btn-sm" id="resetCat">Reload menu &amp; stock from config.js</button>
+            <button class="btn btn-ghost btn-sm danger" id="resetAll">Delete all orders &amp; history</button>
+          </div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- generic dialog -->
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="dlg" role="dialog" aria-modal="true"><header><h3 id="dlgTitle"></h3><button class="icon-btn" data-close aria-label="Close">×</button></header><div class="content" id="dlgBody"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="assets/js/supabase-config.js"></script>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/store.js"></script>
+<script src="assets/js/admin.js"></script>
+</body>
+</html>

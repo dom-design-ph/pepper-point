@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pepper Point · Burgers, Rice Meals & Espresso · Lucena City</title>
+  <meta name="description" content="Fresh-grilled burgers, rice meals and espresso in Lucena City. Order online for dine in, take out or delivery. Open everyday 4PM–12AM.">
+  <meta property="og:title" content="Pepper Point">
+  <meta property="og:description" content="Fresh-grilled burgers, rice meals & espresso. Order online.">
+  <meta property="og:image" content="assets/img/flame-burger.jpg">
+  <meta name="theme-color" content="#f4ebdd">
+  <link rel="icon" href="assets/img/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/img/logo.png" alt="Pepper Point logo"><b>Pepper Point</b></a>
+    <nav class="nav">
+      <a href="#menu">Menu</a>
+      <a href="#gallery">Gallery</a>
+      <a href="#visit">Visit</a>
+      <a href="#" data-open="track">Track order</a>
+    </nav>
+    <button class="btn btn-orange btn-sm cart-btn" data-open="cart">
+      Cart <span class="cart-count" id="cartCount">0</span>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap">
+      <div>
+        <span class="pill" id="openPill"><span class="dot"></span><span>—</span></span>
+        <h1 style="margin-top:16px">Fresh-grilled burgers, <em>rice meals</em> &amp; espresso.</h1>
+        <p class="lead" id="tagline">Made to order in Lucena City. Order ahead for dine in, take out or delivery.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <a class="btn btn-orange" href="#menu">Order now</a>
+          <a class="btn btn-ghost" href="#visit">Find us</a>
+        </div>
+        <div class="meta" id="services"></div>
+      </div>
+      <div class="hero-art">
+        <img class="main" src="assets/img/flame-burger.jpg" alt="Flame-grilled burger with melted cheese">
+        <img class="badge" src="assets/img/logo.png" alt="">
+      </div>
+    </div>
+  </section>
+
+  <div class="checker"></div>
+
+  <section class="section" id="menu">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>The menu</h2>
+        <span class="muted small">Prices in Philippine peso</span>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div id="menuList"></div>
+    </div>
+  </section>
+
+  <section class="section" id="gallery" style="padding-top:8px">
+    <div class="wrap">
+      <div class="section-head"><h2>From the truck</h2>
+        <a class="muted small" id="fbLink" href="#" target="_blank" rel="noopener">More on Facebook →</a></div>
+      <div class="strip">
+        <img src="assets/img/wings-rice.jpg" alt="Glazed wings with rice" loading="lazy">
+        <img src="assets/img/drinks-lineup.jpg" alt="Pepper Point drinks line-up" loading="lazy">
+        <img src="assets/img/grill-patties.jpg" alt="Patties on the grill" loading="lazy">
+        <img src="assets/img/matcha-series.jpg" alt="Matcha series" loading="lazy">
+        <img src="assets/img/menu-board.jpg" alt="The Pepper Point food truck menu board" loading="lazy">
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="visit">
+    <div class="wrap visit">
+      <div class="panel">
+        <h3>Visit us</h3>
+        <dl class="kv" id="visitInfo"></dl>
+      </div>
+      <div class="panel" style="display:flex;flex-direction:column;justify-content:space-between;gap:16px">
+        <div>
+          <h3>Hungry already?</h3>
+          <p class="muted" style="margin:0">Build your order here and we'll start grilling. You'll get an order number to track it.</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <a class="btn btn-orange" href="#menu">Start an order</a>
+          <a class="btn btn-ghost" id="msgLink" href="#" target="_blank" rel="noopener">Message us</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="checker"></div>
+<footer class="site">
+  <div class="wrap">
+    <span>© <span id="year"></span> Pepper Point · est. 2021 · Lucena City</span>
+    <span><a href="admin.html" class="muted">Staff</a></span>
+  </div>
+</footer>
+
+<!-- item options -->
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="itemModal" role="dialog" aria-modal="true" aria-labelledby="imTitle">
+  <img class="hero-img" id="imImg" alt="">
+  <header><h3 id="imTitle">Item</h3><button class="icon-btn" data-close aria-label="Close">×</button></header>
+  <div class="content">
+    <p class="muted" id="imDesc" style="margin-top:0"></p>
+    <div id="imAddons"></div>
+    <div class="field" style="margin-top:14px"><label for="imNote">Special request</label>
+      <input class="input" id="imNote" placeholder="e.g. no onions, sauce on the side"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px">
+      <div class="qty"><button data-q="-1" aria-label="Less">−</button><span id="imQty">1</span><button data-q="1" aria-label="More">+</button></div>
+      <button class="btn btn-orange" id="imAdd" style="flex:1">Add</button>
+    </div>
+  </div>
+</div>
+
+<!-- cart / checkout -->
+<aside class="drawer" id="cart" aria-label="Your order">
+  <header><h3 id="cartTitle">Your order</h3><button class="icon-btn" data-close aria-label="Close">×</button></header>
+  <div class="content" id="cartBody"></div>
+  <footer id="cartFoot"></footer>
+</aside>
+
+<!-- tracking -->
+<div class="modal" id="track" role="dialog" aria-modal="true" aria-labelledby="trTitle">
+  <header><h3 id="trTitle">Track your order</h3><button class="icon-btn" data-close aria-label="Close">×</button></header>
+  <div class="content" id="trackBody"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="assets/js/supabase-config.js"></script>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/store.js"></script>
+<script src="assets/js/shop.js"></script>
+</body>
+</html>

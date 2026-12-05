@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pepper Point · Rider</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#2c2523">
+  <link rel="icon" href="assets/img/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="assets/css/styles.css">
+  <style>
+    body { background: var(--cream); }
+    .r-top { position: sticky; top: 0; z-index: 30; background: var(--ink); color: var(--paper); padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+    .r-top img { width: 36px; height: 36px; border-radius: 50%; }
+    .r-top b { font-family: var(--font-display); font-size: 18px; }
+    .r-top .who { margin-left: auto; font-size: 13px; opacity: .8; }
+    .r-wrap { max-width: 640px; margin: 0 auto; padding: 14px 14px 80px; }
+    .r-ctrl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .r-ctrl .btn { padding: 12px; }
+    .btn.on { background: var(--green); }
+    .job { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; padding: 16px; margin-bottom: 14px; }
+    .job.new { border: 2px solid var(--orange); animation: flash 1.4s ease 3; }
+    @keyframes flash { 50% { background: var(--orange-lt); } }
+    .job h3 { font-size: 24px; }
+    .job .big { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .job .big .btn { padding: 14px 10px; font-size: 15px; }
+    .collect { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--amber-lt); color: var(--amber); font-weight: 700; }
+    .collect.paid { background: var(--blue-lt); color: var(--blue); }
+    #rMap { height: 260px; border-radius: 18px; margin-bottom: 14px; }
+  </style>
+</head>
+<body>
+<div class="lock" id="lock" style="position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:var(--cream);z-index:100">
+  <form class="panel" id="lockForm" style="width:min(360px,100%)">
+    <img src="assets/img/logo.png" alt="Pepper Point" width="76" height="76" style="border-radius:50%;margin:0 auto 10px">
+    <h2 style="font-size:26px;text-align:center">Rider sign-in</h2>
+    <div class="field" style="margin-top:14px"><label for="email">Username</label><input class="input" id="email" type="text" autocapitalize="none" autocomplete="username" placeholder="e.g. rider1" required></div>
+    <div class="field"><label for="pw">Password</label><input class="input" id="pw" type="password" autocomplete="current-password" required></div>
+    <p class="small" id="err" style="color:var(--red);text-align:center;min-height:20px;margin:4px 0"></p>
+    <button class="btn btn-orange btn-block" id="signInBtn">Sign in</button>
+  </form>
+</div>
+
+<header class="r-top"><img src="assets/img/logo.png" alt=""><b>Rider</b><span class="who" id="who"></span></header>
+<main class="r-wrap">
+  <div class="r-ctrl">
+    <button class="btn" id="shareBtn">📍 Share my location</button>
+    <button class="btn btn-ghost" id="notifyBtn">🔔 Turn on alerts</button>
+  </div>
+  <div id="rMap"></div>
+  <div id="jobs"><p class="muted">Loading…</p></div>
+  <p style="text-align:center"><button class="btn btn-ghost btn-sm" id="logout">Sign out</button></p>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="assets/js/supabase-config.js"></script>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/store.js"></script>
+<script src="assets/js/rider.js"></script>
+</body>
+</html>
