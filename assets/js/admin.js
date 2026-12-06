@@ -175,7 +175,8 @@
     } else {
       board.classList.add("hidden");
       const os = S.orders.filter((o) => orderFilter === "all" || o.status === orderFilter).slice(0, 300);
-      list.innerHTML = `<div class="panel table-wrap"><table class="tbl"><thead><tr><th>Order</th><th>When</th><th>Customer</th><th>Items</th><th>Type</th><th>Status</th><th class="num">Total</th><th class="num">Cost</th><th></th></tr></thead><tbody>
+      const lf = PP.loadedFrom();
+      list.innerHTML = `${lf ? `<p class="muted small">Showing orders since ${lf.toLocaleDateString([], { month: "short", day: "numeric" })}. For older periods use Payouts → From/To.</p>` : ""}<div class="panel table-wrap"><table class="tbl"><thead><tr><th>Order</th><th>When</th><th>Customer</th><th>Items</th><th>Type</th><th>Status</th><th class="num">Total</th><th class="num">Cost</th><th></th></tr></thead><tbody>
         ${os.map((o) => `<tr><td><b>${o.no}</b></td><td>${dateTime(o.createdAt)}</td><td>${esc(o.customer.name)}</td>
           <td class="small">${o.lines.map((l) => `${l.qty}× ${esc(l.name)}`).join(", ")}</td><td>${esc(o.customer.type)}${o.rider ? `<br><span class="muted small">🛵 ${esc((riderOf(o.rider) || {}).name || o.rider)}</span>` : ""}<br><span class="muted small">${esc(o.customer.payment)}</span></td>
           <td><span class="tag ${o.status}">${STATUS[o.status]}</span></td><td class="num">${money(o.total)}</td><td class="num muted">${money(o.cost)}</td>
@@ -349,9 +350,17 @@
     riders().forEach((r) => t.push({ key: "rider:" + r.id, label: "Rider · " + r.name + " (delivery fees)" }));
     return t;
   }
+  let rangeLoading = false;
   function renderPayout() {
     if (!$("#pFrom").value) setPayoutQuick("week");
     const r = payoutRange();
+    const lf = PP.loadedFrom();
+    if (lf && r[0] < lf && !rangeLoading) {   // older than what's in memory → fetch just that period once
+      rangeLoading = true;
+      $("#pKpis").innerHTML = `<p class="muted">Loading older orders…</p>`;
+      PP.ensureRange(r[0]).catch((e) => toast("⚠ " + e.message)).finally(() => { rangeLoading = false; renderPayout(); });
+      return;
+    }
     const done = completedIn(r);
     const sales = done.reduce((t, o) => t + o.subtotal, 0);
     const delivery = done.reduce((t, o) => t + (o.deliveryFee || 0), 0);

@@ -3,26 +3,49 @@
    ---------------------------------------------------------------------
    Shop (customers): reads the menu + stock, places orders, tracks one
    order by its id. Customers can never read other people's orders.
-   Dashboard (staff, signed in): reads and edits everything, live.
+   Dashboard / rider page (signed in): reads and edits everything, live.
    All money/stock maths for orders runs inside the database
    (see supabase/schema.sql → place_order) so prices can't be tampered with.
+
+   DATA-SAVING DESIGN (keeps us inside Supabase's free 5 GB/month transfer):
+   • Staff screens download the last 31 days once, then only apply the
+     single rows that change (sent live by Supabase Realtime).
+   • Older orders are only downloaded when a date range needs them.
+   • The shop checks a tiny "stock + last-updated" response every 30 s and
+     re-downloads the menu only when it actually changed.
    ===================================================================== */
 (function () {
   const cfg = window.PP_SUPABASE || {};
   const configured = cfg.url && !/PASTE_/.test(cfg.url) && cfg.anonKey && !/PASTE_/.test(cfg.anonKey);
   const sb = configured ? window.supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, storageKey: "pp-auth" } }) : null;
 
+  const WINDOW_DAYS = 31;          // staff screens keep this many days of orders in memory
+  const MOVES_KEEP = 300;          // stock-movement rows kept in memory
+  const SHOP_POLL_MS = 30000;      // shop stock check
+  const STAFF_POLL_MS = 180000;    // safety net if live updates drop
+  const ACTIVE = ["new", "preparing", "ready"];
+
   const listeners = new Set();
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const D = window.PP_DEFAULTS;
   const PUBLIC_SETTINGS = ["currency", "store", "delivery", "gcashNumber", "acceptOrdersWhenClosed"];
 
-  let S = { ...clone(D), orders: [], movements: [], payouts: [] };
+  let S = { ...clone(D), orders: [], movements: [], payouts: [], riderLocations: [] };
   let staff = false;
   let channel = null;
+  let catData = null, privData = null, catUpdatedAt = null;
+  let loadedFrom = null;           // Date: orders older than this are not in memory yet
 
-  const emit = (ev) => listeners.forEach((fn) => { try { fn(ev || { type: "change" }); } catch (e) { console.error(e); } });
   const fail = (error) => { if (error) throw new Error(error.message || String(error)); };
+  const emitNow = (ev) => listeners.forEach((fn) => { try { fn(ev || { type: "change" }); } catch (e) { console.error(e); } });
+  // Many rows change at once when an order is placed (order + ~8 stock rows + ~8 movements):
+  // group them into one screen refresh.
+  let emitTimer = null, pendingType = null;
+  function emit(type) {
+    if (type === "order:new" || !pendingType) pendingType = type || "change";
+    clearTimeout(emitTimer);
+    emitTimer = setTimeout(() => { const t = pendingType; pendingType = null; emitNow({ type: t }); }, 120);
+  }
 
   /* ---------- mapping rows ⇄ app objects ---------- */
   const mapOrder = (r) => ({ id: r.id, no: r.no, createdAt: r.created_at, status: r.status, customer: r.customer, lines: r.lines,
@@ -31,51 +54,77 @@
   const mapMove = (r) => ({ id: r.id, at: r.at, ing: r.ing, qty: +r.qty, reason: r.reason, ref: r.ref });
   const mapPay = (r) => ({ id: r.id, at: r.at, to: r.to_key, amount: +r.amount, note: r.note });
   const mapIng = (r) => ({ id: r.id, name: r.name, unit: r.unit, stock: +r.stock, low: +r.low, cost: +r.cost, sort: r.sort });
+  const mapLoc = (r) => ({ rider: r.rider_id, lat: r.lat, lng: r.lng, at: r.at });
 
-  function applyCatalog(data, priv) {
-    if (!data) return;
+  function applyCatalog() {
+    const data = catData || {};
     S.business = data.business || D.business;
     S.categories = data.categories || D.categories;
     S.menu = data.menu || D.menu;
     S.addons = data.addons || D.addons;
-    S.settings = { ...D.settings, ...(data.settings || {}), ...(priv || {}) };
+    S.settings = { ...D.settings, ...(data.settings || {}), ...(privData || {}) };
     delete S.settings.adminPin;
   }
 
-  /* ---------- loading ---------- */
-  async function loadPublic() {
-    const [cat, ing] = await Promise.all([
-      sb.from("catalog").select("data").eq("id", 1).maybeSingle(),
-      sb.from("ingredients").select("id, stock")
-    ]);
-    fail(cat.error); fail(ing.error);
-    applyCatalog(cat.data && cat.data.data);
-    const stock = {}; (ing.data || []).forEach((r) => (stock[r.id] = +r.stock));
-    // customers only get stock numbers; keep names/units from defaults for display
+  /* ---------- in-memory merge helpers ---------- */
+  function upsertOrder(o) {
+    const i = S.orders.findIndex((x) => x.id === o.id);
+    if (i >= 0) S.orders[i] = o; else S.orders.push(o);
+    S.orders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  }
+  function upsertBy(list, row, key = "id") { const i = list.findIndex((x) => x[key] === row[key]); if (i >= 0) list[i] = row; else list.push(row); }
+  function addMoves(rows) {
+    const have = new Set(S.movements.map((m) => m.id));
+    rows.forEach((m) => { if (!have.has(m.id)) S.movements.push(m); });
+    S.movements.sort((a, b) => b.id - a.id);
+    S.movements = S.movements.slice(0, MOVES_KEEP);
+  }
+  const maxMoveId = () => S.movements.reduce((m, x) => Math.max(m, x.id), 0);
+  const sortIngredients = () => S.ingredients.sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name));
+
+  /* ---------- shop loading ---------- */
+  async function loadShopCatalog() {
+    const r = await sb.from("catalog").select("data, updated_at").eq("id", 1).maybeSingle(); fail(r.error);
+    catData = r.data && r.data.data; catUpdatedAt = r.data && r.data.updated_at;
+    applyCatalog(); S.ready = !!r.data;
+  }
+  async function loadShopStock() {
+    const r = await sb.from("ingredients").select("id, stock"); fail(r.error);
     const known = new Map(D.ingredients.map((i) => [i.id, i]));
-    S.ingredients = Object.keys(stock).map((id) => ({ ...(known.get(id) || { id, name: id, unit: "", low: 0, cost: 0 }), stock: stock[id] }));
-    S.ready = !!(cat.data);
+    S.ingredients = r.data.map((x) => ({ ...(known.get(x.id) || { id: x.id, name: x.id, unit: "", low: 0, cost: 0 }), stock: +x.stock }));
+  }
+  async function shopPoll() {
+    try {
+      const [c] = await Promise.all([sb.from("catalog").select("updated_at").eq("id", 1).maybeSingle(), loadShopStock()]);
+      if (c.data && c.data.updated_at !== catUpdatedAt) await loadShopCatalog();   // menu changed → fetch it
+      emitNow({ type: "poll" });
+    } catch (e) { console.warn("Shop refresh failed", e); }
   }
 
+  /* ---------- staff loading ---------- */
   async function loadStaff() {
-    const since = new Date(); since.setDate(since.getDate() - 120);
-    const [cat, priv, ing, ord, mov, pay, loc] = await Promise.all([
-      sb.from("catalog").select("data").eq("id", 1).maybeSingle(),
+    const since = new Date(); since.setDate(since.getDate() - WINDOW_DAYS); since.setHours(0, 0, 0, 0);
+    const payFrom = new Date(); payFrom.setDate(payFrom.getDate() - 400);
+    const [cat, priv, ing, recent, active, mov, pay, loc] = await Promise.all([
+      sb.from("catalog").select("data, updated_at").eq("id", 1).maybeSingle(),
       sb.from("private_settings").select("data").eq("id", 1).maybeSingle(),
-      sb.from("ingredients").select("*").order("sort").order("name"),
-      sb.from("orders").select("*").gte("created_at", since.toISOString()).order("created_at", { ascending: false }).limit(2000),
-      sb.from("movements").select("*").order("at", { ascending: false }).limit(400),
-      sb.from("payouts").select("*").order("at", { ascending: false }).limit(1000),
+      sb.from("ingredients").select("*"),
+      sb.from("orders").select("*").gte("created_at", since.toISOString()).order("created_at", { ascending: false }).limit(3000),
+      sb.from("orders").select("*").in("status", ACTIVE),
+      sb.from("movements").select("*").order("id", { ascending: false }).limit(MOVES_KEEP),
+      sb.from("payouts").select("*").gte("at", payFrom.toISOString()).order("at", { ascending: false }).limit(2000),
       sb.from("rider_locations").select("*")
     ]);
-    [cat, priv, ing, ord, mov, pay, loc].forEach((r) => fail(r.error));
-    S.riderLocations = (loc.data || []).map((r) => ({ rider: r.rider_id, lat: r.lat, lng: r.lng, at: r.at }));
+    [cat, priv, ing, recent, active, mov, pay, loc].forEach((r) => fail(r.error));
     if (!cat.data) { await seed(); return loadStaff(); }   // first sign-in: copy config.js into the database
-    applyCatalog(cat.data.data, priv.data && priv.data.data);
-    S.ingredients = ing.data.map(mapIng);
-    S.orders = ord.data.map(mapOrder);
-    S.movements = mov.data.map(mapMove);
+    catData = cat.data.data; catUpdatedAt = cat.data.updated_at; privData = priv.data && priv.data.data;
+    applyCatalog();
+    S.ingredients = ing.data.map(mapIng); sortIngredients();
+    S.orders = []; [...recent.data, ...active.data].map(mapOrder).forEach(upsertOrder);
+    S.movements = []; addMoves(mov.data.map(mapMove));
     S.payouts = pay.data.map(mapPay);
+    S.riderLocations = loc.data.map(mapLoc);
+    loadedFrom = since;
     S.ready = true;
   }
 
@@ -88,34 +137,81 @@
   async function writeCatalog(src) {
     const pub = {}; PUBLIC_SETTINGS.forEach((k) => (pub[k] = src.settings[k]));
     const priv = { gcashFeePct: src.settings.gcashFeePct, payoutSplit: src.settings.payoutSplit, staff: src.settings.staff, riders: src.settings.riders || [] };
-    const a = await sb.from("catalog").upsert({ id: 1, data: { business: src.business, categories: src.categories, menu: src.menu, addons: src.addons, settings: pub }, updated_at: new Date().toISOString() });
-    fail(a.error);
-    const b = await sb.from("private_settings").upsert({ id: 1, data: priv, updated_at: new Date().toISOString() });
-    fail(b.error);
+    const data = { business: src.business, categories: src.categories, menu: src.menu, addons: src.addons, settings: pub };
+    const now = new Date().toISOString();
+    const a = await sb.from("catalog").upsert({ id: 1, data, updated_at: now }); fail(a.error);
+    const b = await sb.from("private_settings").upsert({ id: 1, data: priv, updated_at: now }); fail(b.error);
+    catData = data; privData = priv; catUpdatedAt = now; applyCatalog();
   }
 
-  async function reload(ev) {
-    try { staff ? await loadStaff() : await loadPublic(); emit(ev); }
-    catch (e) { console.error("Reload failed", e); emit({ type: "error", message: e.message }); }
+  // Small refresh after this device changes something (or as a safety net):
+  // stock (25 small rows), new stock movements, and only the orders we name.
+  async function syncLight(orderIds = []) {
+    const jobs = [
+      sb.from("ingredients").select("*"),
+      sb.from("movements").select("*").gt("id", maxMoveId()).order("id", { ascending: false }).limit(MOVES_KEEP)
+    ];
+    if (orderIds.length) jobs.push(sb.from("orders").select("*").in("id", orderIds));
+    const [ing, mov, ord] = await Promise.all(jobs);
+    fail(ing.error); fail(mov.error);
+    S.ingredients = ing.data.map(mapIng); sortIngredients();
+    addMoves(mov.data.map(mapMove));
+    if (ord) { fail(ord.error); ord.data.map(mapOrder).forEach(upsertOrder); }
+    emit("change");
   }
 
-  let t; const reloadSoon = (ev) => { clearTimeout(t); t = setTimeout(() => reload(ev), 250); };
-  async function refreshLocations() {
-    const r = await sb.from("rider_locations").select("*");
-    if (r.error) return;
-    S.riderLocations = r.data.map((x) => ({ rider: x.rider_id, lat: x.lat, lng: x.lng, at: x.at }));
-    emit({ type: "locations" });
+  async function staffSafetyPoll() {
+    try {
+      const shownActive = S.orders.filter((o) => ACTIVE.includes(o.status)).map((o) => o.id);
+      const [act] = await Promise.all([sb.from("orders").select("*").in("status", ACTIVE)]);
+      fail(act.error);
+      const now = new Set(act.data.map((r) => r.id));
+      act.data.map(mapOrder).forEach(upsertOrder);
+      const moved = shownActive.filter((id) => !now.has(id));   // finished/cancelled elsewhere
+      await syncLight(moved);
+    } catch (e) { console.warn("Safety refresh failed", e); }
   }
 
   function subscribeStaff() {
     if (channel) sb.removeChannel(channel);
     channel = sb.channel("pp-staff");
-    ["orders", "ingredients", "movements", "payouts", "catalog", "private_settings", "rider_locations"].forEach((table) =>
-      channel.on("postgres_changes", { event: "*", schema: "public", table }, (p) => {
-        if (table === "rider_locations") return refreshLocations();
-        reloadSoon({ type: table === "orders" && p.eventType === "INSERT" ? "order:new" : "change", table });
-      }));
-    channel.subscribe((status) => emit({ type: "live", status }));
+    const on = (table, fn) => channel.on("postgres_changes", { event: "*", schema: "public", table }, (p) => { try { fn(p); } catch (e) { console.error(e); } });
+    on("orders", (p) => {
+      if (p.eventType === "DELETE") { S.orders = S.orders.filter((o) => o.id !== (p.old && p.old.id)); return emit("change"); }
+      upsertOrder(mapOrder(p.new)); emit(p.eventType === "INSERT" ? "order:new" : "change");
+    });
+    on("ingredients", (p) => {
+      if (p.eventType === "DELETE") S.ingredients = S.ingredients.filter((i) => i.id !== (p.old && p.old.id));
+      else { upsertBy(S.ingredients, mapIng(p.new)); sortIngredients(); }
+      emit("change");
+    });
+    on("movements", (p) => {
+      if (p.eventType === "INSERT") addMoves([mapMove(p.new)]);
+      else if (p.eventType === "DELETE") S.movements = S.movements.filter((m) => m.id !== (p.old && p.old.id));
+      emit("change");
+    });
+    on("payouts", (p) => {
+      if (p.eventType === "DELETE") S.payouts = S.payouts.filter((x) => x.id !== (p.old && p.old.id));
+      else { upsertBy(S.payouts, mapPay(p.new)); S.payouts.sort((a, b) => (a.at < b.at ? 1 : -1)); }
+      emit("change");
+    });
+    on("catalog", (p) => { if (p.new && p.new.data) { catData = p.new.data; catUpdatedAt = p.new.updated_at; applyCatalog(); emit("change"); } });
+    on("private_settings", (p) => { if (p.new && p.new.data) { privData = p.new.data; applyCatalog(); emit("change"); } });
+    on("rider_locations", (p) => {
+      if (p.eventType === "DELETE") S.riderLocations = S.riderLocations.filter((l) => l.rider !== (p.old && p.old.rider_id));
+      else upsertBy(S.riderLocations, mapLoc(p.new), "rider");
+      emitNow({ type: "locations" });
+    });
+    let wasLive = false;
+    channel.subscribe((status) => {
+      emitNow({ type: "live", status });
+      if (status === "SUBSCRIBED") { if (wasLive) staffSafetyPoll(); wasLive = true; }   // reconnected → catch up once
+    });
+  }
+
+  async function fullReload(type) {
+    try { await loadStaff(); emitNow({ type: type || "reset" }); }
+    catch (e) { console.error("Reload failed", e); emitNow({ type: "error", message: e.message }); }
   }
 
   /* ---------- pure helpers (same maths as the database) ---------- */
@@ -144,6 +240,7 @@
     isStaff: () => staff,
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     usageFor, costOf, portionsLeft,
+    loadedFrom: () => loadedFrom,
 
     money(n) {
       const c = (S.settings && S.settings.currency) || "₱";
@@ -162,20 +259,20 @@
     /* shop */
     async initShop() {
       if (!sb) throw new Error("Database not connected yet (see assets/js/supabase-config.js).");
-      await loadPublic();
-      setInterval(() => { if (document.visibilityState === "visible") reload({ type: "poll" }); }, 20000);
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reload({ type: "poll" }); });
+      await Promise.all([loadShopCatalog(), loadShopStock()]);
+      setInterval(() => { if (document.visibilityState === "visible") shopPoll(); }, SHOP_POLL_MS);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") shopPoll(); });
       return S;
     },
     async placeOrder(customer, lines) {
       const { data, error } = await sb.rpc("place_order", { p_customer: customer, p_lines: lines });
-      fail(error); reload({ type: "order:placed" }); return data;
+      fail(error);
+      if (staff) syncLight([data.id]); else shopPoll();
+      return data;
     },
-    async fetchOrder(id) {
-      const { data, error } = await sb.rpc("get_order", { p_id: id }); fail(error); return data;
-    },
+    async fetchOrder(id) { const { data, error } = await sb.rpc("get_order", { p_id: id }); fail(error); return data; },
 
-    /* staff */
+    /* sign-in */
     async session() { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session; },
     // Staff/riders sign in with a plain username ("owner", "rider1"). Behind the scenes the
     // account is <username>@pepperpoint.local (create it like that in Supabase → Authentication → Users).
@@ -184,14 +281,28 @@
     toUsername(email) { return String(email || "").toLowerCase().replace("@" + PP.USER_DOMAIN, ""); },
     async signIn(username, password) { const { error } = await sb.auth.signInWithPassword({ email: PP.toEmail(username), password }); fail(error); },
     async signOut() { await sb.auth.signOut(); },
+    async userEmail() { const s = await PP.session(); return s && s.user && s.user.email; },
+
+    /* staff */
     async initStaff() {
       staff = true; await loadStaff(); subscribeStaff();
-      setInterval(() => reload({ type: "poll" }), 60000); // safety net if live updates drop
+      setInterval(staffSafetyPoll, STAFF_POLL_MS);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") staffSafetyPoll(); });
       return S;
     },
-    async setStatus(orderId, status) { const r = await sb.rpc("set_order_status", { p_id: orderId, p_status: status }); fail(r.error); await reload({ type: "order:status" }); },
-    async restock(ingId, qty, unitCost) { const r = await sb.rpc("adjust_stock", { p_ing: ingId, p_delta: qty, p_reason: "restock", p_cost: unitCost || null }); fail(r.error); await reload({ type: "stock" }); },
-    async setStock(ingId, value, note) { const r = await sb.rpc("set_stock", { p_ing: ingId, p_value: value, p_reason: note || "count adjust" }); fail(r.error); await reload({ type: "stock" }); },
+    // Load older orders only when a report needs them (e.g. Payouts for last month)
+    async ensureRange(from) {
+      if (!staff || !loadedFrom || from >= loadedFrom) return false;
+      const r = await sb.from("orders").select("*").gte("created_at", from.toISOString()).lt("created_at", loadedFrom.toISOString())
+        .order("created_at", { ascending: false }).limit(10000);
+      fail(r.error);
+      r.data.map(mapOrder).forEach(upsertOrder);
+      loadedFrom = from; emitNow({ type: "change" });
+      return true;
+    },
+    async setStatus(orderId, status) { const r = await sb.rpc("set_order_status", { p_id: orderId, p_status: status }); fail(r.error); await syncLight([orderId]); },
+    async restock(ingId, qty, unitCost) { const r = await sb.rpc("adjust_stock", { p_ing: ingId, p_delta: qty, p_reason: "restock", p_cost: unitCost || null }); fail(r.error); await syncLight(); },
+    async setStock(ingId, value, note) { const r = await sb.rpc("set_stock", { p_ing: ingId, p_value: value, p_reason: note || "count adjust" }); fail(r.error); await syncLight(); },
 
     // Edit menu / settings / ingredient details (not stock) — mutator edits a copy of the data
     async update(mutator) {
@@ -199,16 +310,21 @@
       await writeCatalog(s);
       const before = new Set(S.ingredients.map((i) => i.id));
       const after = new Set(s.ingredients.map((i) => i.id));
+      const old = new Map(S.ingredients.map((i) => [i.id, i]));
       const rows = s.ingredients.map((i, n) => ({ id: i.id, name: i.name, unit: i.unit, low: i.low, cost: i.cost, sort: n, ...(before.has(i.id) ? {} : { stock: i.stock || 0 }) }));
-      const existing = rows.filter((r) => before.has(r.id)), added = rows.filter((r) => !before.has(r.id));
-      for (const r of existing) { const { id, ...rest } = r; const u = await sb.from("ingredients").update(rest).eq("id", id); fail(u.error); }
+      const changed = rows.filter((r) => { const o = old.get(r.id); return o && (o.name !== r.name || o.unit !== r.unit || o.low !== r.low || o.cost !== r.cost || o.sort !== r.sort); });
+      const added = rows.filter((r) => !before.has(r.id));
+      for (const r of changed) { const { id, ...rest } = r; const u = await sb.from("ingredients").update(rest).eq("id", id); fail(u.error); }
       if (added.length) { const u = await sb.from("ingredients").insert(added); fail(u.error); }
       const removed = [...before].filter((id) => !after.has(id));
       if (removed.length) { const u = await sb.from("ingredients").delete().in("id", removed); fail(u.error); }
-      await reload({ type: "edit" });
+      if (changed.length || added.length || removed.length) await syncLight(); else emit("change");
     },
-    async recordPayout(e) { const r = await sb.from("payouts").insert({ to_key: e.to, amount: e.amount, note: e.note || null }); fail(r.error); await reload({ type: "payout" }); },
-    async deletePayout(id) { const r = await sb.from("payouts").delete().eq("id", id); fail(r.error); await reload({ type: "payout" }); },
+    async recordPayout(e) {
+      const r = await sb.from("payouts").insert({ to_key: e.to, amount: e.amount, note: e.note || null }).select().single(); fail(r.error);
+      upsertBy(S.payouts, mapPay(r.data)); S.payouts.sort((a, b) => (a.at < b.at ? 1 : -1)); emit("change");
+    },
+    async deletePayout(id) { const r = await sb.from("payouts").delete().eq("id", id); fail(r.error); S.payouts = S.payouts.filter((p) => p.id !== id); emit("change"); },
     exportJSON() { return JSON.stringify({ exportedAt: new Date().toISOString(), ...S }, null, 2); },
     async importCatalog(text) {
       const d = JSON.parse(text); if (!d.menu || !d.ingredients) throw new Error("Not a Pepper Point backup file.");
@@ -218,9 +334,9 @@
       await writeCatalog(clone(D));
       const rows = D.ingredients.map((i, n) => ({ id: i.id, name: i.name, unit: i.unit, stock: i.stock, low: i.low, cost: i.cost, sort: n }));
       const r = await sb.from("ingredients").upsert(rows); fail(r.error);
-      await reload({ type: "reset" });
+      await fullReload("reset");
     },
-    async resetActivity() { const r = await sb.rpc("reset_activity"); fail(r.error); await reload({ type: "reset" }); },
+    async resetActivity() { const r = await sb.rpc("reset_activity"); fail(r.error); await fullReload("reset"); },
 
     /* delivery */
     // Same formula as the database (place_order). Returns { km, fee, tooFar }.
@@ -235,18 +351,18 @@
     },
     mapsLink: (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
     async assignRider(orderId, riderId) {
-      const r = await sb.from("orders").update({ rider: riderId || null, rider_state: riderId ? "assigned" : null }).eq("id", orderId);
-      fail(r.error); await reload({ type: "rider" });
+      const r = await sb.from("orders").update({ rider: riderId || null, rider_state: riderId ? "assigned" : null }).eq("id", orderId).select().single();
+      fail(r.error); upsertOrder(mapOrder(r.data)); emit("change");
     },
     async setRiderState(orderId, state) {
-      const r = await sb.from("orders").update({ rider_state: state }).eq("id", orderId); fail(r.error);
-      if (state === "delivered") await PP.setStatus(orderId, "completed"); else await reload({ type: "rider" });
+      const r = await sb.from("orders").update({ rider_state: state }).eq("id", orderId).select().single(); fail(r.error);
+      upsertOrder(mapOrder(r.data));
+      if (state === "delivered") await PP.setStatus(orderId, "completed"); else emit("change");
     },
     async shareLocation(riderId, lat, lng) {
       const r = await sb.from("rider_locations").upsert({ rider_id: riderId, lat, lng, at: new Date().toISOString() }); fail(r.error);
     },
-    async stopSharing(riderId) { await sb.from("rider_locations").delete().eq("rider_id", riderId); },
-    async userEmail() { const s = await PP.session(); return s && s.user && s.user.email; }
+    async stopSharing(riderId) { await sb.from("rider_locations").delete().eq("rider_id", riderId); }
   };
 
   window.PP = PP;
