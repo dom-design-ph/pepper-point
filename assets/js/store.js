@@ -283,6 +283,22 @@
     async signOut() { await sb.auth.signOut(); },
     async userEmail() { const s = await PP.session(); return s && s.user && s.user.email; },
 
+    /* menu photos: picked from the computer/phone, shrunk in the browser, saved in the
+       public Supabase Storage bucket "menu-photos". Returns the photo's public link. */
+    PHOTO_BUCKET: "menu-photos",
+    async uploadPhoto(file, name) {
+      if (!file || !/^image\//.test(file.type)) throw new Error("Please choose a photo (JPG, PNG or WEBP).");
+      const bmp = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("That photo can't be opened. Try a JPG or PNG.")); i.src = URL.createObjectURL(file); });
+      const k = Math.min(1, 1200 / Math.max(bmp.naturalWidth, bmp.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(bmp.naturalWidth * k); c.height = Math.round(bmp.naturalHeight * k);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); URL.revokeObjectURL(bmp.src);
+      const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+      const base = String(name || "item").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
+      const path = `menu/${base}-${Date.now()}.jpg`;
+      const up = await sb.storage.from(PP.PHOTO_BUCKET).upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false }); fail(up.error);
+      return sb.storage.from(PP.PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+    },
+
     /* staff */
     async initStaff() {
       staff = true; await loadStaff(); subscribeStaff();

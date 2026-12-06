@@ -427,6 +427,12 @@
     return `<div class="recipe-row"><select class="input" data-rk>${S.ingredients.map((i) => `<option value="${i.id}" ${i.id === k ? "selected" : ""}>${esc(i.name)} (${esc(i.unit)})</option>`).join("")}</select>
       <input class="input" type="number" step="any" min="0" data-rv value="${v}"><button type="button" class="icon-btn" data-rmrow aria-label="Remove">×</button></div>`;
   }
+  // Short name for a photo in the list: uploaded photos show as "Uploaded: <name>".
+  function photoLabel(p) {
+    const s = String(p || "");
+    if (s.includes("/menu-photos/")) return "Uploaded: " + s.split("/").pop().replace(/-\d{10,}\.jpg$/, "");
+    return s.replace(/^assets\/img\//, "");
+  }
   function itemDlg(id) {
     const m = id ? S.menu.find((x) => x.id === id) : { name: "", cat: S.categories[0].id, price: 0, desc: "", img: IMAGES[0], recipe: {}, badge: "" };
     const imgOpts = [...new Set([...IMAGES, m.img])];
@@ -437,8 +443,10 @@
       <div class="field"><label>Badge (optional)</label><input class="input" id="mBadge" value="${esc(m.badge || "")}" placeholder="Best seller, New…"></div></div>
       <div class="field"><label>Description</label><textarea class="input" id="mDesc" rows="2">${esc(m.desc)}</textarea></div>
       <div class="field"><label>Photo</label><div style="display:flex;gap:8px;align-items:center"><img id="mPrev" src="${esc(m.img)}" style="width:56px;height:56px;border-radius:10px;object-fit:cover">
-        <select class="input" id="mImg">${imgOpts.map((p) => `<option ${p === m.img ? "selected" : ""}>${esc(p)}</option>`).join("")}<option value="__custom">Other file / link…</option></select></div>
-        <span class="muted small">Put new photos in <b>assets/img/</b> and pick “Other file / link…”.</span></div>
+        <select class="input" id="mImg">${imgOpts.map((p) => `<option value="${esc(p)}" ${p === m.img ? "selected" : ""}>${esc(photoLabel(p))}</option>`).join("")}<option value="__custom">Other file / link…</option></select></div>
+        <input type="file" id="mFile" accept="image/*" hidden>
+        <button type="button" class="btn btn-ghost" id="mUpload" style="margin-top:8px">📷 Add photo (phone or computer)</button>
+        <span class="muted small" id="mUpMsg">On a phone: take a picture or pick one from your gallery. On a computer: pick a file. It is resized automatically.</span></div>
       <div class="field"><label>Recipe — ingredients used per order <span class="muted">(this is what gets deducted)</span></label><div id="mRecipe">${Object.entries(m.recipe || {}).map(([k, v]) => recipeRow(k, v)).join("")}</div>
         <button type="button" class="link" id="mAddRow">+ add ingredient</button></div>
       <label class="check"><span>Price checked</span><input type="checkbox" id="mVer" ${m.verified === false ? "" : "checked"}></label>
@@ -446,8 +454,20 @@
       <label class="check"><span>Hide from the shop</span><input type="checkbox" id="mHide" ${m.hidden ? "checked" : ""}></label>
       <div style="display:flex;gap:8px;margin-top:14px">${id ? `<button class="btn btn-ghost danger" id="mDel">Delete</button>` : ""}<button class="btn btn-orange" style="flex:1" id="mSave">Save</button></div>`);
     $("#mImg").onchange = (e) => {
-      if (e.target.value === "__custom") { const p = prompt("Photo file name (in assets/img/) or full https:// link:", "assets/img/"); if (p) { e.target.insertAdjacentHTML("afterbegin", `<option>${esc(p)}</option>`); e.target.value = p; } else e.target.value = m.img; }
+      if (e.target.value === "__custom") { const p = prompt("Photo file name (in assets/img/) or full https:// link:", "assets/img/"); if (p) { e.target.insertAdjacentHTML("afterbegin", `<option value="${esc(p)}">${esc(photoLabel(p))}</option>`); e.target.value = p; } else e.target.value = m.img; }
       $("#mPrev").src = e.target.value;
+    };
+    $("#mUpload").onclick = () => $("#mFile").click();
+    $("#mFile").onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      const btn = $("#mUpload"), msg = $("#mUpMsg"); btn.disabled = true; btn.textContent = "Uploading…";
+      try {
+        const url = await PP.uploadPhoto(f, $("#mName").value || m.name);
+        $("#mImg").insertAdjacentHTML("afterbegin", `<option value="${esc(url)}">${esc("New photo: " + f.name)}</option>`);
+        $("#mImg").value = url; $("#mPrev").src = url;
+        msg.textContent = "Photo uploaded. Press Save to use it.";
+      } catch (err) { msg.textContent = "Upload failed: " + (err.message || err); }
+      btn.disabled = false; btn.textContent = "📷 Add photo (phone or computer)";
     };
     $("#mAddRow").onclick = () => $("#mRecipe").insertAdjacentHTML("beforeend", recipeRow());
     $("#mRecipe").onclick = (e) => { if (e.target.matches("[data-rmrow]")) e.target.parentElement.remove(); };
