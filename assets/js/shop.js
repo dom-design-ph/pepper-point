@@ -281,12 +281,50 @@
   async function openTrack(id, preloaded) {
     trackId = id || store.get("pp:myorders", [])[0] || null;
     trackOrder = preloaded || null;
-    show("track"); renderTrack();
+    tRider = null; tFitted = false;
+    show("track"); renderTrack(); renderLive();
     clearInterval(trackTimer);
     const tick = async () => { if (!trackId || !$("#track").classList.contains("show")) return clearInterval(trackTimer);
-      try { trackOrder = await PP.fetchOrder(trackId); renderTrack(); } catch {} };
+      try { trackOrder = await PP.fetchOrder(trackId); renderTrack(); await refreshRider(); } catch {} };
     if (!preloaded) tick();
     trackTimer = setInterval(tick, 8000);
+  }
+
+  /* live rider map: only while this delivery is on the way, and only this order's rider */
+  let tMap = null, tLayer = null, tFitted = false, tRider = null;
+  async function refreshRider() {
+    const o = trackOrder;
+    const want = o && o.customer.type === "Delivery" && o.riderState === "on_the_way" && !["completed", "cancelled"].includes(o.status);
+    if (!want) tRider = null;
+    else { try { tRider = await PP.fetchOrderRider(trackId); } catch { tRider = null; } }
+    renderLive();
+  }
+  function renderLive() {
+    const box = $("#trackLive"), map = $("#trackMap"), note = $("#trackLiveNote"), r = tRider;
+    if (!r) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    if (!r.live) { note.textContent = `🛵 ${r.rider} is on the way. The live map will show here once their location comes in.`; map.classList.add("hidden"); return; }
+    map.classList.remove("hidden");
+    const mins = Math.round((Date.now() - new Date(r.at)) / 60000);
+    note.innerHTML = `🛵 <b>${esc(r.rider)}</b> is on the way · location updated ${mins < 1 ? "just now" : `${mins} min ago`}`;
+    if (!window.L) { map.innerHTML = `<p class="muted small" style="padding:10px">Map could not load (no internet?).</p>`; return; }
+    if (!tMap) {
+      tMap = L.map("trackMap", { zoomControl: true }).setView([r.lat, r.lng], 15);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(tMap);
+      tLayer = L.layerGroup().addTo(tMap);
+    }
+    setTimeout(() => tMap.invalidateSize(), 60);
+    tLayer.clearLayers();
+    const pts = [[r.lat, r.lng]];
+    L.marker([r.lat, r.lng], { icon: L.divIcon({ className: "pin-rider", html: "<span>🛵</span>", iconSize: [32, 32] }) })
+      .addTo(tLayer).bindTooltip(esc(r.rider), { permanent: true, direction: "top", offset: [0, -14] });
+    if (r.dest && r.dest.lat != null) {
+      pts.push([r.dest.lat, r.dest.lng]);
+      L.marker([r.dest.lat, r.dest.lng], { icon: L.divIcon({ className: "pin-drop", html: "<span></span>", iconSize: [26, 26], iconAnchor: [13, 26] }) })
+        .addTo(tLayer).bindTooltip("You");
+    }
+    if (!tFitted) { tFitted = true; setTimeout(() => pts.length > 1 ? tMap.fitBounds(pts, { padding: [40, 40], maxZoom: 16 }) : tMap.setView(pts[0], 15), 80); }
+    else if (!tMap.getBounds().contains(pts[0])) tMap.panTo(pts[0]);
   }
   function renderTrack() {
     const body = $("#trackBody");

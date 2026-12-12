@@ -320,6 +320,7 @@
       return data;
     },
     async fetchOrder(id) { const { data, error } = await sb.rpc("get_order", { p_id: id }); fail(error); return data; },
+    async fetchOrderRider(id) { const { data, error } = await sb.rpc("get_order_rider", { p_id: id }); fail(error); return data; },
 
     /* sign-in */
     async session() { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session; },
