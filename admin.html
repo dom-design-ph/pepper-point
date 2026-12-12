@@ -19,13 +19,13 @@
 <div class="lock" id="lock">
   <form class="panel lock-card" id="lockForm">
     <img src="assets/img/logo.png" alt="Pepper Point" width="84" height="84" style="border-radius:50%;margin:0 auto 10px">
-    <h2 style="font-size:26px;text-align:center">Staff dashboard</h2>
-    <p class="muted small" style="text-align:center;margin:6px 0 16px">Sign in with your staff account</p>
+    <h2 style="font-size:26px;text-align:center">Pepper Point staff</h2>
+    <p class="muted small" style="text-align:center;margin:6px 0 16px">Owner, manager, cashier and rider: everyone signs in here</p>
     <div class="field"><label for="email">Username</label><input class="input" id="email" type="text" autocapitalize="none" autocomplete="username" placeholder="e.g. owner" required></div>
     <div class="field"><label for="pw">Password</label><input class="input" id="pw" type="password" autocomplete="current-password" required></div>
     <p class="small" id="pinErr" style="color:var(--red);text-align:center;min-height:20px;margin:4px 0"></p>
     <button class="btn btn-orange btn-block" id="signInBtn">Sign in</button>
-    <p class="muted small" style="text-align:center;margin:12px 0 0">Riders: use <a href="rider.html">the rider page</a>.</p>
+    <p class="muted small" style="text-align:center;margin:12px 0 0">Forgot your password? Ask the owner or manager to reset it.</p>
   </form>
 </div>
 
@@ -39,9 +39,14 @@
       <button data-tab="stock"><span>▦</span>Inventory <em id="lowBadge" class="hidden warn">0</em></button>
       <button data-tab="payout"><span>₱</span>Payouts</button>
       <button data-tab="menu"><span>✎</span>Menu &amp; prices</button>
+      <button data-tab="reports"><span>▤</span>Reports</button>
+      <button data-tab="activity"><span>◷</span>Activity log</button>
+      <button data-tab="staff"><span>☺</span>Staff</button>
       <button data-tab="settings"><span>⚙</span>Settings</button>
     </nav>
     <div class="side-foot">
+      <div class="who" id="whoAmI"></div>
+      <button type="button" class="btn btn-sm" id="orderToggle"></button>
       <span class="pill" id="liveDot"><span class="dot"></span>Live</span>
       <button class="btn btn-ghost btn-sm" id="soundBtn" title="Play a sound on new orders">🔔 Sound on</button>
       <a class="btn btn-ghost btn-sm" href="index.html" target="_blank">View shop ↗</a>
@@ -92,7 +97,9 @@
     <section data-view="stock" class="hidden">
       <div class="view-head"><div><h1>Inventory</h1><p class="muted">Stock goes down automatically with every order and comes back if an order is cancelled.</p></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="stockSearch" placeholder="Search ingredient…" style="width:200px">
-        <button class="btn btn-ghost btn-sm" id="addIng">+ Ingredient</button></div></div>
+        <button class="btn btn-ghost btn-sm" data-printstock="pdf">🖨 Print stock list</button>
+        <button class="btn btn-ghost btn-sm" data-printstock="word">Word</button>
+        <button class="btn btn-ghost btn-sm mgr" id="addIng">+ Ingredient</button></div></div>
       <div class="panel table-wrap"><table class="tbl" id="stockTable"></table></div>
       <div class="two">
         <div class="panel"><div class="panel-head"><h3>What can we still make?</h3><span class="muted small">portions left from current stock</span></div><div id="portions"></div></div>
@@ -127,9 +134,67 @@
     <!-- MENU -->
     <section data-view="menu" class="hidden">
       <div class="view-head"><div><h1>Menu &amp; prices</h1><p class="muted">Changes show on the shop right away. Click a row to edit name, price, photo or recipe.</p></div>
-        <button class="btn btn-orange btn-sm" id="addItem">+ Menu item</button></div>
+        <button class="btn btn-orange btn-sm mgr" id="addItem">+ Menu item</button></div>
       <div class="panel table-wrap"><table class="tbl" id="menuTable"></table></div>
       <div class="panel table-wrap"><div class="panel-head"><h3>Add-ons</h3></div><table class="tbl" id="addonTable"></table></div>
+    </section>
+
+    <!-- REPORTS -->
+    <section data-view="reports" class="hidden">
+      <div class="view-head"><div><h1>Reports</h1><p class="muted">Sales for any dates. Download as a spreadsheet (opens in Excel).</p></div>
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+          <div class="field" style="margin:0"><label class="small">From</label><input class="input" type="date" id="rFrom"></div>
+          <div class="field" style="margin:0"><label class="small">To</label><input class="input" type="date" id="rTo"></div>
+          <div class="seg seg-inline" id="rQuick"><label><input type="radio" name="rq" value="today" checked><span>Today</span></label><label><input type="radio" name="rq" value="week"><span>This week</span></label><label><input type="radio" name="rq" value="month"><span>This month</span></label></div>
+        </div></div>
+      <div class="kpis" id="rKpis"></div>
+      <div class="two">
+        <div class="panel"><div class="panel-head"><h3>By payment &amp; order type</h3></div><div id="rBreak"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Items sold</h3></div><div id="rItems"></div></div>
+      </div>
+      <div class="panel"><div class="panel-head"><h3>Download</h3><span class="muted small">CSV files open in Excel or Google Sheets</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="dlOrders">Orders</button>
+          <button class="btn btn-sm" id="dlItems">Items sold</button>
+          <button class="btn btn-sm" id="dlDaily">Daily totals</button>
+          <button class="btn btn-sm" id="dlStock">Stock movements</button>
+          <button class="btn btn-sm" id="dlInv">Current inventory</button>
+        </div>
+        <div class="panel-head" style="margin-top:14px"><h3 style="font-size:17px">Printable report</h3><span class="muted small">sales summary, needs attention and stock on hand</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-orange btn-sm" data-printrep="pdf">🖨 Print / Save as PDF</button>
+          <button class="btn btn-sm" data-printrep="word">Word document</button>
+        </div></div>
+    </section>
+
+    <!-- ACTIVITY LOG -->
+    <section data-view="activity" class="hidden">
+      <div class="view-head"><div><h1>Activity log</h1><p class="muted">Who did what and when: orders, stock, menu, settings and staff changes.</p></div>
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+          <div class="field" style="margin:0"><label class="small">From</label><input class="input" type="date" id="aFrom"></div>
+          <div class="field" style="margin:0"><label class="small">To</label><input class="input" type="date" id="aTo"></div>
+          <div class="field" style="margin:0"><label class="small">Person</label><select class="input" id="aWho"></select></div>
+          <button class="btn btn-sm" id="dlAct">Download</button>
+        </div></div>
+      <div class="panel table-wrap"><table class="tbl" id="actTable"></table></div>
+    </section>
+
+    <!-- STAFF -->
+    <section data-view="staff" class="hidden">
+      <div class="view-head"><div><h1>Staff</h1><p class="muted">Everyone signs in on this same page with their username and password. What they see depends on their role.</p></div>
+        <button class="btn btn-orange btn-sm" id="addPerson">+ Add staff</button></div>
+      <div class="panel table-wrap"><table class="tbl" id="staffTable"></table></div>
+      <div class="panel"><div class="panel-head"><h3>What each role can do</h3></div>
+        <table class="tbl small"><thead><tr><th></th><th>Owner</th><th>Manager</th><th>Cashier</th><th>Rider</th></tr></thead><tbody>
+          <tr><td>Orders, walk-ins, deliveries</td><td>✓</td><td>✓</td><td>✓</td><td>own deliveries</td></tr>
+          <tr><td>Open / pause online orders</td><td>✓</td><td>✓</td><td>✓</td><td></td></tr>
+          <tr><td>Restock &amp; count inventory</td><td>✓</td><td>✓</td><td>✓</td><td></td></tr>
+          <tr><td>Menu available / sold out</td><td>✓</td><td>✓</td><td>✓</td><td></td></tr>
+          <tr><td>Add or edit menu, prices, ingredients</td><td>✓</td><td>✓</td><td></td><td></td></tr>
+          <tr><td>Overview, reports, activity log</td><td>✓</td><td>✓</td><td></td><td></td></tr>
+          <tr><td>Add staff</td><td>everyone</td><td>cashiers &amp; riders</td><td></td><td></td></tr>
+          <tr><td>Payouts, business settings, delivery fees, backups</td><td>✓</td><td></td><td></td><td></td></tr>
+        </tbody></table></div>
     </section>
 
     <!-- SETTINGS -->
@@ -144,13 +209,13 @@
           <div id="delFields"></div>
           <div class="field"><label>Store location <span class="muted">(drag the logo pin to the exact spot of the truck)</span></label><div id="storeMap" class="map"></div></div>
           <button class="btn btn-sm">Save delivery settings</button></form>
-        <form class="panel" id="riderForm"><div class="panel-head"><h3>Riders</h3><button type="button" class="link" id="addRider">+ Add rider</button></div>
-          <p class="muted small" style="margin-top:0">Each rider needs a sign-in account: Supabase → Authentication → Users → Add user, email <b>username@pepperpoint.local</b> (e.g. rider1@pepperpoint.local). Put the same username here.</p>
-          <div id="riderFields"></div><button class="btn btn-sm">Save riders</button></form>
+        <div class="panel"><div class="panel-head"><h3>Staff &amp; riders</h3></div>
+          <p class="muted small" style="margin-top:0">Accounts for managers, cashiers and riders are now in the <b>Staff</b> tab. Add a person there with a username and password; they sign in on this same page.</p>
+          <button type="button" class="btn btn-sm" data-goto="staff">Open Staff →</button></div>
       </div>
       <div class="two">
         <form class="panel" id="splitForm"><div class="panel-head"><h3>Payout split</h3><span class="muted small" id="splitSum"></span></div><div id="splitFields"></div>
-          <div class="panel-head" style="margin-top:14px"><h3 style="font-size:17px">Staff (shares the staff pool)</h3><button type="button" class="link" id="addStaff">+ Add staff</button></div>
+          <div class="panel-head" style="margin-top:14px"><h3 style="font-size:17px">Payout shares (staff pool)</h3><button type="button" class="link" id="addStaff">+ Add staff</button></div>
           <div id="staffFields"></div><button class="btn btn-sm">Save split</button></form>
         <div class="panel"><div class="panel-head"><h3>Backup &amp; reset</h3></div>
           <p class="muted small" style="margin-top:0">Data lives in your Supabase database. Download a backup now and then and keep it in D:\Non-IEN\Pepper Point.</p>
