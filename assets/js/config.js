@@ -37,6 +37,9 @@ window.PP_DEFAULTS = {
     gcashNumber: "09XX XXX XXXX",// shown to customers who pick GCash
     gcashFeePct: 0,              // % fee you lose on GCash payments (if any)
     acceptOrdersWhenClosed: false,
+    orderingOn: true,            // false = online ordering paused (staff switch on the Overview / Settings)
+    advanceOrders: true,         // customers may schedule an order for later
+    advanceDays: 3,              // ...up to this many days ahead (max 3)
     // Suggested payout split (of profit after ingredient cost). Must add to 100.
     payoutSplit: [
       { id: "ops",     label: "Operating reserve (rent, gas, utilities)", pct: 20 },

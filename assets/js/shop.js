@@ -34,7 +34,11 @@
     const open = PP.isOpen(S);
     const pill = $("#openPill");
     pill.className = "pill " + (open ? "open" : "closed");
-    pill.lastElementChild.textContent = open ? "Open now · until 12AM" : "Closed · opens 4PM";
+    // Uses Settings → Opens / Closes, and the "Taking orders" switch
+    const paused = S.settings.orderingOn === false, later = PP.laterSlots(S).length > 0;
+    pill.className = "pill " + (open && !paused ? "open" : "closed");
+    pill.lastElementChild.textContent = paused ? (later ? "Not taking orders now · order ahead" : "Not taking orders right now")
+      : open ? `Open now · until ${PP.hourLabel(b.closeHour)}` : `Closed · opens ${PP.hourLabel(b.openHour)}${later ? " · order ahead" : ""}`;
   }
 
   /* ---------- menu ---------- */
@@ -131,18 +135,27 @@
         <div class="price small">${money(PP.lineUnitPrice(S, l) * l.qty)}</div>
       </div>`;
     }).join("");
-    const open = PP.isOpen(S) || S.settings.acceptOrdersWhenClosed;
+    const now = PP.canOrderNow(S), later = PP.laterSlots(S).length > 0, b = S.business;
+    const why = S.settings.orderingOn === false ? "We're not taking orders right now." : `We're closed right now (open ${PP.hourLabel(b.openHour)}–${PP.hourLabel(b.closeHour)}).`;
     $("#cartFoot").innerHTML = `
       <div class="totals"><div class="grand"><span>Subtotal</span><span>${money(cartTotal())}</span></div></div>
-      ${open ? "" : `<p class="small" style="color:var(--red);margin:0 0 10px">We're closed right now (open 4PM–12AM). You can still look around.</p>`}
-      <button class="btn btn-orange btn-block" id="toCheckout" ${open ? "" : "disabled"}>Checkout</button>`;
+      ${now ? "" : `<p class="small" style="color:var(--red);margin:0 0 10px">${why} ${later ? "You can order ahead for later." : "You can still look around."}</p>`}
+      <button class="btn btn-orange btn-block" id="toCheckout" ${now || later ? "" : "disabled"}>${now ? "Checkout" : "Order for later"}</button>`;
   }
 
   function renderCheckout() {
     $("#cartTitle").textContent = "Checkout";
     const saved = store.get("pp:me", {});
+    const canNow = PP.canOrderNow(S), days = PP.laterSlots(S);
     $("#cartBody").innerHTML = `
       <form id="checkoutForm" novalidate>
+        <div class="field"><label>When?</label>
+          <div class="seg">${canNow ? `<label><input type="radio" name="when" value="now" checked><span>As soon as possible</span></label>` : ""}
+          ${days.length ? `<label><input type="radio" name="when" value="later" ${canNow ? "" : "checked"}><span>Order for later</span></label>` : ""}</div>
+          <div id="laterBox" class="form-grid hidden" style="margin-top:8px">
+            <select class="input" id="cDay" aria-label="Day">${days.map((d, i) => `<option value="${i}">${esc(d.label)}</option>`).join("")}</select>
+            <select class="input" id="cTime" aria-label="Time"></select></div>
+          <span class="muted small hidden" id="laterNote">${canNow ? "" : "We're closed right now, so your order will be scheduled. "}You can order up to ${S.settings.advanceDays || 3} days ahead.</span></div>
         <div class="field"><label>How do you want it?</label>
           <div class="seg">${S.business.services.map((s, i) => `<label><input type="radio" name="type" value="${esc(s)}" ${i === 1 ? "checked" : ""}><span>${esc(s)}</span></label>`).join("")}</div></div>
         <div class="field"><label for="cName">Name</label><input class="input" id="cName" name="name" required value="${esc(saved.name || "")}" autocomplete="name"></div>
@@ -160,13 +173,15 @@
           <div class="seg"><label><input type="radio" name="payment" value="Cash" checked><span>Cash</span></label>
           <label><input type="radio" name="payment" value="GCash"><span>GCash</span></label></div>
           <span class="muted small hidden" id="gcashNote">Send to GCash ${esc(S.settings.gcashNumber)} and show the receipt when you pick up / receive.</span></div>
-        <div class="field"><label for="cNotes">Notes (optional)</label><input class="input" id="cNotes" name="notes" placeholder="Pick-up time, table no., etc."></div>
+        <div class="field"><label for="cNotes">Notes (optional)</label><input class="input" id="cNotes" name="notes" placeholder="Table no., special requests, etc."></div>
         <p class="small" id="formErr" style="color:var(--red);margin:0"></p>
       </form>`;
     $("#cartFoot").innerHTML = `
       <div class="totals"><div><span>Items</span><span>${money(cartTotal())}</span></div><div id="feeRow" class="hidden"><span>Delivery</span><span id="feeVal"></span></div></div>
       <div style="display:flex;gap:8px"><button class="btn btn-ghost" id="backToCart">Back</button>
       <button class="btn btn-orange" style="flex:1" id="placeBtn">Place order</button></div>`;
+    const fillTimes = () => { const d = days[+$("#cDay").value]; $("#cTime").innerHTML = d ? d.slots.map((s) => `<option value="${s.iso}">${esc(s.label)}</option>`).join("") : ""; };
+    if (days.length) { fillTimes(); $("#cDay").onchange = fillTimes; }
     $("#checkoutForm").addEventListener("change", syncCheckout);
     $("#locBtn").onclick = useMyLocation;
     $("#mapSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); searchPlace(e.target.value); } });
@@ -177,6 +192,8 @@
   function syncCheckout() {
     const type = $("input[name=type]:checked").value;
     const delivery = type === "Delivery";
+    const w = $("input[name=when]:checked"), isLater = !!w && w.value === "later";
+    $("#laterBox").classList.toggle("hidden", !isLater); $("#laterNote").classList.toggle("hidden", !isLater);
     $("#addrField").classList.toggle("hidden", !delivery);
     $("#gcashNote").classList.toggle("hidden", $("input[name=payment]:checked").value !== "GCash");
     if (delivery) ensureMap();
@@ -236,7 +253,11 @@
       payment: $("input[name=payment]:checked").value, notes: v("notes") };
     const q = type === "Delivery" ? quote() : null;
     if (type === "Delivery" && pin) Object.assign(customer, { lat: pin.lat, lng: pin.lng });
-    const err = !customer.name ? "Please enter your name."
+    const w = $("input[name=when]:checked");
+    if (w && w.value === "later") customer.scheduledFor = $("#cTime").value;
+    const err = !w ? "Sorry, we can't take orders right now."
+      : w.value === "later" && !customer.scheduledFor ? "Please pick a day and time."
+      : !customer.name ? "Please enter your name."
       : !/^[0-9+\s-]{10,16}$/.test(customer.phone) ? "Please enter a valid mobile number."
       : type === "Delivery" && !q ? "Please set your delivery pin on the map."
       : q && q.tooFar ? "That location is outside our delivery area."
@@ -281,7 +302,8 @@
       <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="font-size:30px">${esc(o.no)}</h3>
         <span class="pill ${o.status === "cancelled" ? "closed" : ready || onWay ? "open" : ""}">${onWay && o.status !== "completed" ? "On the way" : label}</span></div>
       <div class="status-steps">${STEPS.map((s, i) => `<div class="${i <= idx ? "on" : ""}"></div>`).join("")}</div>
-      <p style="margin:0 0 12px">${o.status === "new" ? "We got your order! We'll start on it shortly."
+      ${o.customer.scheduledFor ? `<p style="margin:0 0 8px"><b>🕒 Scheduled for ${esc(PP.whenLabel(o.customer.scheduledFor))}</b></p>` : ""}
+      <p style="margin:0 0 12px">${o.status === "new" ? (o.customer.scheduledFor ? "We got your order! We'll prepare it in time for your schedule." : "We got your order! We'll start on it shortly.")
         : o.status === "preparing" ? "On the grill now 🔥"
         : onWay ? "Your rider is on the way 🛵"
         : ready ? (o.customer.type === "Delivery" ? "Ready — a rider will bring it shortly." : "Ready! Come grab it at the counter.")

@@ -28,12 +28,16 @@
   const listeners = new Set();
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const D = window.PP_DEFAULTS;
-  const PUBLIC_SETTINGS = ["currency", "store", "delivery", "gcashNumber", "acceptOrdersWhenClosed"];
+  const PUBLIC_SETTINGS = ["currency", "store", "delivery", "gcashNumber", "acceptOrdersWhenClosed", "orderingOn", "advanceOrders", "advanceDays"];
 
   let S = { ...clone(D), orders: [], movements: [], payouts: [], riderLocations: [] };
   let staff = false;
   let channel = null;
   let catData = null, privData = null, catUpdatedAt = null;
+  let staffList = [], me = null;   // staff accounts (owner / manager / cashier / rider) and the signed-in one
+  const mapStaff = (r) => ({ id: r.id, userId: r.user_id, username: r.username, name: r.name, role: r.role, phone: r.phone || "", active: r.active, createdAt: r.created_at });
+  // record who did what (the database fills in the name/role of the signed-in account)
+  const logAct = (action, details) => (sb ? sb.rpc("log_activity", { p_action: action, p_details: details || null }).then(() => {}, () => {}) : Promise.resolve());
   let loadedFrom = null;           // Date: orders older than this are not in memory yet
 
   const fail = (error) => { if (error) throw new Error(error.message || String(error)); };
@@ -64,6 +68,16 @@
     S.addons = data.addons || D.addons;
     S.settings = { ...D.settings, ...(data.settings || {}), ...(privData || {}) };
     delete S.settings.adminPin;
+    // riders now come from the staff accounts (kept as settings.riders so older code keeps working)
+    if (staffList.length) S.settings.riders = staffList.filter((s) => s.role === "rider" && s.active).map((s) => ({ id: s.id, name: s.name, phone: s.phone, username: s.username }));
+    S.staff = staffList;
+  }
+  async function loadStaffList() {
+    const r = await sb.from("staff").select("*").order("created_at"); fail(r.error);
+    staffList = r.data.map(mapStaff);
+    const sess = await sb.auth.getSession(), uid = sess.data.session && sess.data.session.user.id;
+    me = staffList.find((s) => s.userId === uid && s.active) || null;
+    applyCatalog();
   }
 
   /* ---------- in-memory merge helpers ---------- */
@@ -116,7 +130,9 @@
       sb.from("rider_locations").select("*")
     ]);
     [cat, priv, ing, recent, active, mov, pay, loc].forEach((r) => fail(r.error));
-    if (!cat.data) { await seed(); return loadStaff(); }   // first sign-in: copy config.js into the database
+    await loadStaffList();
+    if (!me) throw new Error("NOT_STAFF");
+    if (!cat.data) { if (me.role !== "owner") throw new Error("The shop isn't set up yet. Ask the owner to sign in first."); await seed(); return loadStaff(); }   // first sign-in: copy config.js into the database
     catData = cat.data.data; catUpdatedAt = cat.data.updated_at; privData = priv.data && priv.data.data;
     applyCatalog();
     S.ingredients = ing.data.map(mapIng); sortIngredients();
@@ -197,6 +213,7 @@
     });
     on("catalog", (p) => { if (p.new && p.new.data) { catData = p.new.data; catUpdatedAt = p.new.updated_at; applyCatalog(); emit("change"); } });
     on("private_settings", (p) => { if (p.new && p.new.data) { privData = p.new.data; applyCatalog(); emit("change"); } });
+    on("staff", () => { loadStaffList().then(() => emit("change"), () => {}); });
     on("rider_locations", (p) => {
       if (p.eventType === "DELETE") S.riderLocations = S.riderLocations.filter((l) => l.rider !== (p.old && p.old.rider_id));
       else upsertBy(S.riderLocations, mapLoc(p.new), "rider");
@@ -251,6 +268,38 @@
       const b = (s || S).business; const h = d.getHours() + d.getMinutes() / 60;
       return b.closeHour > b.openHour ? h >= b.openHour && h < b.closeHour : h >= b.openHour || h < b.closeHour;
     },
+    // 16 → "4PM", 24 or 0 → "12AM", 16.5 → "4:30PM"
+    hourLabel(h) { h = ((Number(h) % 24) + 24) % 24; const m = Math.round((h % 1) * 60); const hh = Math.floor(h); return `${hh % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""}${hh < 12 ? "AM" : "PM"}`; },
+    // Can a customer order for right now? (store open, or "accept when closed", and ordering not paused)
+    canOrderNow(s) { s = s || S; return s.settings.orderingOn !== false && (PP.isOpen(s) || !!s.settings.acceptOrdersWhenClosed); },
+    // Times a customer can pick for an advance order: every 30 min inside opening hours,
+    // from 30 min from now up to `advanceDays` days ahead. Returns [{ label, slots: [{ iso, label }] }].
+    laterSlots(s, now = new Date()) {
+      s = s || S; const st = s.settings, b = s.business;
+      if (st.advanceOrders === false) return [];
+      const days = Math.max(0, Math.min(3, Math.floor(+st.advanceDays || 0)));
+      const open = +b.openHour * 60, close = (+b.closeHour <= +b.openHour ? +b.closeHour + 24 : +b.closeHour) * 60;
+      const earliest = now.getTime() + 30 * 60000, latest = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days + 1).getTime();
+      const byDay = new Map();
+      for (let d = -1; d <= days; d++) {             // d = -1 catches after-midnight hours of last night's opening
+        const base = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
+        for (let m = Math.ceil(open / 30) * 30; m <= close - 30; m += 30) {
+          const t = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, m);
+          if (t.getTime() < earliest || t.getTime() >= latest) continue;
+          const key = t.toDateString();
+          if (!byDay.has(key)) byDay.set(key, []);
+          byDay.get(key).push({ iso: t.toISOString(), label: PP.hourLabel(t.getHours() + t.getMinutes() / 60), t });
+        }
+      }
+      const today = now.toDateString(), tmr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toDateString();
+      return [...byDay.entries()].map(([key, slots]) => {
+        slots.sort((a, b) => a.t - b.t);
+        const nice = slots[0].t.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+        return { label: key === today ? `Today · ${nice}` : key === tmr ? `Tomorrow · ${nice}` : nice, slots: slots.map(({ iso, label }) => ({ iso, label })) };
+      });
+    },
+    // "Sat, Dec 13 · 5:30PM"
+    whenLabel(iso) { const t = new Date(iso); return `${t.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} · ${PP.hourLabel(t.getHours() + t.getMinutes() / 60)}`; },
     lineUnitPrice(s, line) {
       const item = s.menu.find((m) => m.id === line.itemId);
       return (item ? item.price : 0) + (line.addons || []).reduce((t, aid) => t + ((s.addons.find((a) => a.id === aid) || {}).price || 0), 0);
@@ -267,7 +316,7 @@
     async placeOrder(customer, lines) {
       const { data, error } = await sb.rpc("place_order", { p_customer: customer, p_lines: lines });
       fail(error);
-      if (staff) syncLight([data.id]); else shopPoll();
+      if (staff) { logAct("Walk-in order", `${data.no} · ${PP.money(data.total)}`); syncLight([data.id]); } else shopPoll();
       return data;
     },
     async fetchOrder(id) { const { data, error } = await sb.rpc("get_order", { p_id: id }); fail(error); return data; },
@@ -320,10 +369,51 @@
     async restock(ingId, qty, unitCost) { const r = await sb.rpc("adjust_stock", { p_ing: ingId, p_delta: qty, p_reason: "restock", p_cost: unitCost || null }); fail(r.error); await syncLight(); },
     async setStock(ingId, value, note) { const r = await sb.rpc("set_stock", { p_ing: ingId, p_value: value, p_reason: note || "count adjust" }); fail(r.error); await syncLight(); },
 
-    // Edit menu / settings / ingredient details (not stock) — mutator edits a copy of the data
-    async update(mutator) {
+    /* roles & staff accounts */
+    me: () => me,
+    role: () => (me ? me.role : null),
+    can(what) {
+      const r = me ? me.role : null;
+      const rules = {
+        overview: ["owner", "manager"], orders: ["owner", "manager", "cashier"], delivery: ["owner", "manager", "cashier"],
+        stock: ["owner", "manager", "cashier"], editIngredients: ["owner", "manager"], menu: ["owner", "manager", "cashier"],
+        editMenu: ["owner", "manager"], payout: ["owner"], reports: ["owner", "manager"], activity: ["owner", "manager"],
+        staff: ["owner", "manager"], settings: ["owner"], ordering: ["owner", "manager", "cashier"], costs: ["owner", "manager"]
+      };
+      return !!r && (rules[what] || []).includes(r);
+    },
+    async staffAdmin(action, body) {
+      const { data, error } = await sb.functions.invoke("staff-admin", { body: { action, ...body } });
+      if (error) {
+        let msg = error.message;
+        try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch {}
+        throw new Error(msg);
+      }
+      if (data && data.error) throw new Error(data.error);
+      await loadStaffList(); emit("change");
+      return data;
+    },
+    async loadActivity(from, to) {
+      const r = await sb.from("activity").select("*").gte("at", from.toISOString()).lte("at", to.toISOString()).order("at", { ascending: false }).limit(5000);
+      fail(r.error); return r.data;
+    },
+    log: logAct,
+    async loadMovements(from, to) {
+      const r = await sb.from("movements").select("*").gte("at", from.toISOString()).lte("at", to.toISOString()).order("at").limit(20000);
+      fail(r.error); return r.data.map(mapMove);
+    },
+    async setAvailable(itemId, available) { const r = await sb.rpc("set_item_available", { p_item: itemId, p_available: !!available }); fail(r.error); },
+    async setOrdering(on) { const r = await sb.rpc("set_ordering", { p_on: !!on }); fail(r.error); },
+
+    // Edit menu / settings / ingredient details (not stock) — mutator edits a copy of the data.
+    // note = what changed, for the activity log. Managers can only change the menu, add-ons and ingredients.
+    async update(mutator, note) {
       const s = clone(S); mutator(s);
-      await writeCatalog(s);
+      if (me && me.role === "owner") { await writeCatalog(s); logAct(/menu|item|add-on|price/i.test(note || "") ? "Menu" : "Settings", note || "Saved changes"); }
+      else {
+        const r = await sb.rpc("save_menu", { p_menu: s.menu, p_addons: s.addons, p_categories: s.categories, p_note: note || "Menu updated" }); fail(r.error);
+        catData = { ...catData, menu: s.menu, addons: s.addons, categories: s.categories }; applyCatalog();
+      }
       const before = new Set(S.ingredients.map((i) => i.id));
       const after = new Set(s.ingredients.map((i) => i.id));
       const old = new Map(S.ingredients.map((i) => [i.id, i]));
@@ -338,9 +428,10 @@
     },
     async recordPayout(e) {
       const r = await sb.from("payouts").insert({ to_key: e.to, amount: e.amount, note: e.note || null }).select().single(); fail(r.error);
+      logAct("Payout", `${PP.money(e.amount)} to ${e.to}${e.note ? " · " + e.note : ""}`);
       upsertBy(S.payouts, mapPay(r.data)); S.payouts.sort((a, b) => (a.at < b.at ? 1 : -1)); emit("change");
     },
-    async deletePayout(id) { const r = await sb.from("payouts").delete().eq("id", id); fail(r.error); S.payouts = S.payouts.filter((p) => p.id !== id); emit("change"); },
+    async deletePayout(id) { const p = S.payouts.find((x) => x.id === id); const r = await sb.from("payouts").delete().eq("id", id); fail(r.error); if (p) logAct("Payout deleted", `${PP.money(p.amount)} to ${p.to}`); S.payouts = S.payouts.filter((p) => p.id !== id); emit("change"); },
     exportJSON() { return JSON.stringify({ exportedAt: new Date().toISOString(), ...S }, null, 2); },
     async importCatalog(text) {
       const d = JSON.parse(text); if (!d.menu || !d.ingredients) throw new Error("Not a Pepper Point backup file.");
@@ -369,10 +460,13 @@
     async assignRider(orderId, riderId) {
       const r = await sb.from("orders").update({ rider: riderId || null, rider_state: riderId ? "assigned" : null }).eq("id", orderId).select().single();
       fail(r.error); upsertOrder(mapOrder(r.data)); emit("change");
+      const rd = staffList.find((x) => x.id === riderId);
+      logAct("Order " + r.data.no, riderId ? `Assigned to ${rd ? rd.name : riderId}` : "Rider removed");
     },
     async setRiderState(orderId, state) {
       const r = await sb.from("orders").update({ rider_state: state }).eq("id", orderId).select().single(); fail(r.error);
       upsertOrder(mapOrder(r.data));
+      if (state === "on_the_way") logAct("Order " + r.data.no, "Picked up — on the way");
       if (state === "delivered") await PP.setStatus(orderId, "completed"); else emit("change");
     },
     async shareLocation(riderId, lat, lng) {

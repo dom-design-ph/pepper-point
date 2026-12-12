@@ -19,13 +19,18 @@
 
   async function enter() {
     $("#lock").remove();
-    try { await PP.initStaff(); } catch (e) { $("#jobs").innerHTML = `<p style="color:var(--red)">${esc(e.message)}</p>`; return; }
+    try { await PP.initStaff(); }
+    catch (e) {
+      $("#jobs").innerHTML = `<p style="color:var(--red)">${e.message === "NOT_STAFF" ? "This account isn't set up as staff yet (or was turned off). Ask the owner or manager." : esc(e.message)}</p>`;
+      if (e.message === "NOT_STAFF") await PP.signOut();
+      return;
+    }
     S = PP.get();
-    const email = ((await PP.userEmail()) || "").toLowerCase();
-    const user = PP.toUsername(email);
-    const isMe = (r) => (r.username || PP.toUsername(r.email || "")).toLowerCase() === user;
+    const acc = PP.me();
+    if (acc && acc.role !== "rider") { location.replace("admin.html"); return; }   // owner / manager / cashier use the staff dashboard
+    const isMe = (r) => acc && r.id === acc.id;
     me = (S.settings.riders || []).find(isMe) || null;
-    $("#who").textContent = me ? me.name : user;
+    $("#who").textContent = me ? me.name : (acc ? acc.name : "");
     known = new Set(myJobs().map((o) => o.id));
     render();
     PP.onChange(() => {
@@ -44,7 +49,7 @@
 
   function render() {
     if (!me) {
-      $("#jobs").innerHTML = `<div class="panel"><h3>Almost there</h3><p class="muted">Your username isn't in the rider list yet. Ask the owner to add it in <b>Dashboard → Settings → Riders</b>.</p></div>`;
+      $("#jobs").innerHTML = `<div class="panel"><h3>Almost there</h3><p class="muted">Your account isn't set up as a rider yet. Ask the owner or manager to check it in <b>Staff</b>.</p></div>`;
       return;
     }
     const jobs = myJobs();
@@ -63,6 +68,7 @@
       <p class="muted small" style="margin:2px 0 10px">${kitchen}</p>
       <div><b>${esc(c.name)}</b> · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
       <div>📍 ${esc(c.address || "No address details")}${c.km ? ` <span class="muted">· ~${c.km} km</span>` : ""}</div>
+      ${c.scheduledFor ? `<div><b>🕒 Deliver on ${esc(PP.whenLabel(c.scheduledFor))}</b></div>` : ""}
       ${c.notes ? `<div class="muted">📝 ${esc(c.notes)}</div>` : ""}
       <ul style="margin:8px 0;padding-left:18px">${o.lines.map((l) => `<li>${l.qty}× ${esc(l.name)}${l.addonNames.length ? ` <span class="muted">+ ${esc(l.addonNames.join(", "))}</span>` : ""}</li>`).join("")}</ul>
       <div class="collect ${c.payment === "GCash" ? "paid" : ""}">${c.payment === "GCash" ? `GCash — check the receipt · ${money(o.total)}` : `Collect cash: ${money(o.total)}`}</div>
