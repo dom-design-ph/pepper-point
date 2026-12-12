@@ -147,3 +147,16 @@ body.admin { background: #f6f0e6; }
   .two, .board { grid-template-columns: 1fr; }
   .inline-form { grid-template-columns: 1fr 1fr; }
 }
+
+/* advance (scheduled) orders */
+.ticket .sched { margin-top: 6px; padding: 5px 8px; border-radius: 8px; background: #fff1e8; color: #b3441f; font-size: 13px; }
+
+
+/* roles: cashiers don't see costs, ingredient editing or menu editing */
+body[data-role="cashier"] .mgr { display: none !important; }
+.side-foot .who { font-size: 13px; line-height: 1.3; margin-bottom: 2px; }
+.side-foot #orderToggle { white-space: normal; text-align: left; }
+.role-tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #f1ebe4; }
+.role-tag.owner { background: #2c2523; color: #fff; } .role-tag.manager { background: #e0633a; color: #fff; }
+.role-tag.cashier { background: #fde7c7; } .role-tag.rider { background: #dcefe3; }
+tr.off td { opacity: .5; }
